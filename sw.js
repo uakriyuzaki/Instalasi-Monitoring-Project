@@ -1,5 +1,5 @@
 // Service worker: cache cangkang aplikasi (bukan respons API). Naikkan VERSI setiap rilis agar pengguna mendapat pembaruan.
-const VERSI = 'imp-v2.0.0', ASET = ['./', 'index.html', 'style.css', 'app.js', 'logika.js', 'config.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
+const VERSI = 'imp-v4.0.0', ASET = ['./', 'index.html', 'style.css', 'app.js', 'logika.js', 'config.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSI).then(c => c.addAll(ASET)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSI).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('message', e => { if (e.data === 'SKIP_WAITING') self.skipWaiting(); });
