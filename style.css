@@ -62,3 +62,6 @@ details.it{border:1px solid var(--bd);border-radius:var(--r);margin-bottom:8px;b
 @media print{.side,.top,.bottom,.savebar,.noprint,#toasts{display:none!important}.shell{display:block}.view{padding:0;max-width:none}body{background:#fff;color:#000;font-size:12px}.card{box-shadow:none;break-inside:avoid}.tw{overflow:visible}}
 
 .btn.dgo{border-color:#EF4444;color:#EF4444}.btn.dgo:hover{background:#EF4444;color:#fff}.btn.dgo .ic{width:14px;height:14px;margin-right:4px}.hint-bahaya{background:var(--erbg);color:var(--er);padding:10px 12px;border-radius:var(--r);font-size:13px;line-height:1.5}
+
+.pw{position:relative;display:block}.pw input{padding-right:46px}.pw .eye{position:absolute;right:1px;top:50%;transform:translateY(-50%);width:44px;height:44px;display:flex;align-items:center;justify-content:center;border:0;background:transparent;color:var(--tx2);cursor:pointer;border-radius:var(--r);padding:0;-webkit-tap-highlight-color:transparent}.pw .eye:hover{color:var(--tx)}.pw .eye:focus-visible{outline:2px solid var(--in,#2563EB);outline-offset:-2px}.pw .eye .ic{width:20px;height:20px}
+.lnk{align-self:flex-start;background:none;border:0;padding:0 2px;min-height:40px;font:inherit;font-size:14px;color:var(--in,#2563EB);text-decoration:underline;cursor:pointer;margin:-8px 0 -4px}
