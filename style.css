@@ -65,3 +65,10 @@ details.it{border:1px solid var(--bd);border-radius:var(--r);margin-bottom:8px;b
 
 .pw{position:relative;display:block}.pw input{padding-right:46px}.pw .eye{position:absolute;right:1px;top:50%;transform:translateY(-50%);width:44px;height:44px;display:flex;align-items:center;justify-content:center;border:0;background:transparent;color:var(--tx2);cursor:pointer;border-radius:var(--r);padding:0;-webkit-tap-highlight-color:transparent}.pw .eye:hover{color:var(--tx)}.pw .eye:focus-visible{outline:2px solid var(--in,#2563EB);outline-offset:-2px}.pw .eye .ic{width:20px;height:20px}
 .lnk{align-self:flex-start;background:none;border:0;padding:0 2px;min-height:40px;font:inherit;font-size:14px;color:var(--in,#2563EB);text-decoration:underline;cursor:pointer;margin:-8px 0 -4px}
+
+.mb.luar{cursor:pointer}.mb.luar .md{cursor:auto}
+@media (pointer:coarse){.desk-only{display:none!important}}
+
+.pasang-kartu{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px dashed var(--bd);border-radius:var(--r);background:var(--card)}.pasang-kartu .sub{margin-top:2px}
+.langkah{margin:8px 0 0;padding-left:20px;line-height:1.7}.langkah li{margin-bottom:6px}
+@media(max-width:600px){#btn-pasang .pt{display:none}}

@@ -8,7 +8,8 @@
 <meta name="description" content="Monitoring progres pekerjaan instalasi: BQ, bobot otomatis, Kurva S, material, laporan mingguan.">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
-<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="apple-touch-icon" sizes="180x180" href="icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Monitoring">
@@ -16,12 +17,46 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500&family=Fira+Code:wght@400;500&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+#boot{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;font:500 15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#334155;background:#F8FAFC}
+#boot .bl{width:56px;height:56px;border-radius:14px;background:#0F172A;display:flex;align-items:center;justify-content:center}
+#boot .sp{width:22px;height:22px;border:3px solid #CBD5E1;border-top-color:#10B981;border-radius:50%;animation:bs .8s linear infinite}
+#boot button{min-height:44px;padding:0 18px;border-radius:8px;border:1px solid #0F172A;background:#fff;color:#0F172A;font:600 14px system-ui,sans-serif}
+#boot button.p{background:#0F172A;color:#fff}
+@keyframes bs{to{transform:rotate(360deg)}}
+@media (prefers-color-scheme:dark){#boot{background:#0F172A;color:#CBD5E1}#boot .bl{background:#1E293B}#boot .sp{border-color:#334155;border-top-color:#10B981}#boot button{background:#1E293B;color:#F1F5F9;border-color:#475569}#boot button.p{background:#10B981;color:#04281C;border-color:#10B981}}
+</style>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div id="app" aria-live="polite"></div>
+<div id="app" aria-live="polite"><div id="boot" role="status"><div class="bl"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2.5" stroke-linecap="round"><polyline points="3 19 9 12 13 15 21 5"/></svg></div><div id="boot-t">Memuat aplikasi...</div><div class="sp" id="boot-s"></div></div></div>
 <div id="toasts" role="status" aria-live="polite"></div>
 <div id="modal-root"></div>
+<script>
+/* Pengawas muat + penangkap prompt pasang (ditulis ES5 agar jalan di semua perangkat). Dijalankan sebelum app.js. */
+(function () {
+  var d = document, w = window;
+  w.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); w.__pasang = e; try { w.dispatchEvent(new Event('imp-pasang')); } catch (x) { } });
+  function reset(penuh) {
+    var t = [];
+    try { if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) t.push(navigator.serviceWorker.getRegistrations().then(function (rs) { rs.forEach(function (r) { r.unregister(); }); })); } catch (x) { }
+    try { if (w.caches) t.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); })); } catch (x) { }
+    if (penuh) { try { localStorage.clear(); sessionStorage.clear(); } catch (x) { } try { indexedDB.deleteDatabase('imp'); } catch (x) { } }
+    var done = false; function go() { if (done) return; done = true; location.reload(); }
+    Promise.all(t).then(go, go); setTimeout(go, 2500);
+  }
+  function galat() {
+    var b = d.getElementById('boot'); if (!b || b.getAttribute('data-galat')) return; b.setAttribute('data-galat', '1');
+    b.innerHTML = '<div class="bl"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#F59E0B" stroke-width="2.5" stroke-linecap="round"><path d="M12 9v4M12 17h.01"/><circle cx="12" cy="12" r="10"/></svg></div><div><b>Aplikasi belum bisa dimuat</b><br>Periksa koneksi internet, lalu coba lagi.</div><button class="p" id="boot-ulang" type="button">Muat ulang</button><button id="boot-perbaiki" type="button">Perbaiki aplikasi</button><div style="font-size:12px;opacity:.8">Perbaiki aplikasi membersihkan cache. Bila masih gagal: <a href="#" id="boot-penuh" style="color:inherit">hapus semua data aplikasi di perangkat ini</a>.</div>';
+    d.getElementById('boot-ulang').onclick = function () { location.reload(); };
+    d.getElementById('boot-perbaiki').onclick = function () { reset(false); };
+    d.getElementById('boot-penuh').onclick = function (e) { e.preventDefault(); reset(true); };
+  }
+  w.__bootWatch = function (ms) { setTimeout(galat, ms || 10000); };
+  w.addEventListener('error', galat); w.addEventListener('unhandledrejection', galat);
+  w.__bootWatch(10000);
+})();
+</script>
 <noscript>Aplikasi ini membutuhkan JavaScript.</noscript>
 <script src="config.js"></script>
 <script src="logika.js"></script>

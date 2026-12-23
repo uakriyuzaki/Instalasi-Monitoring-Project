@@ -1,7 +1,7 @@
 /* Instalasi Monitoring Project — PWA (SPA murni, tanpa framework). Modul: inti, tampilan, impor BQ. */
 'use strict';
 (function () {
-  const VERSI_APP = '5.0.0';
+  const VERSI_APP = '7.0.0';
   // ===================== util =====================
   const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -28,9 +28,18 @@
   const chipSup = s => `<span class="chip ${(SUP[s] || [])[1] || ''}">${(SUP[s] || [s])[0]}</span>`;
 
   // ===================== penyimpanan lokal (IndexedDB) =====================
-  let _db; const idb = () => _db || (_db = new Promise((res, rej) => { try { const r = indexedDB.open('imp', 1); r.onupgradeneeded = () => { r.result.createObjectStore('kv'); r.result.createObjectStore('q', { keyPath: 'id', autoIncrement: true }); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } }));
-  const tx = (st, mode, fn) => idb().then(d => new Promise(res => { const t = d.transaction(st, mode), s = t.objectStore(st); let out; const q = fn(s); if (q) q.onsuccess = () => { out = q.result; }; t.oncomplete = () => res(out); t.onerror = t.onabort = () => res(undefined); })).catch(() => undefined);
-  const kv = { get: k => tx('kv', 'readonly', s => s.get(k)), set: (k, v) => tx('kv', 'readwrite', s => s.put(v, k)), del: k => tx('kv', 'readwrite', s => s.delete(k)), kosong: () => tx('kv', 'readwrite', s => s.clear()) };
+  let _db, _gagal = false, _lambat = false; const _mem = {}, IDB_MS = 1200, tunggu_ = (ms, v) => new Promise(r => setTimeout(() => r(v), ms));
+  // IndexedDB di iOS kadang tidak merespons saat aplikasi dibuka dingin dari layar utama. Buka ulang sampai 3 kali (1,2 detik per percobaan); bila tetap gagal, pakai memori agar aplikasi tidak macet.
+  const idb = () => _db || (_db = new Promise((res, rej) => { let selesai = false, coba = 0;
+    const gagal = e => { if (selesai) return; selesai = true; _gagal = true; _lambat = false; _db = null; setTimeout(() => { _gagal = false; }, 30000); rej(e); };
+    const buka = () => { coba++; let r; try { r = indexedDB.open('imp', 1); } catch (e) { return gagal(e); }
+      r.onupgradeneeded = () => { const d = r.result; if (!d.objectStoreNames.contains('kv')) d.createObjectStore('kv'); if (!d.objectStoreNames.contains('q')) d.createObjectStore('q', { keyPath: 'id', autoIncrement: true }); };
+      r.onsuccess = () => { if (selesai) { try { r.result.close(); } catch (e) { } return; } selesai = true; _lambat = false; res(r.result); };
+      r.onerror = () => { if (coba >= 3) gagal(r.error); };
+      setTimeout(() => { if (selesai) return; _lambat = true; if (coba < 3) buka(); else gagal(new Error('IndexedDB tidak merespons')); }, IDB_MS); };
+    buka(); }));
+  const tx = (st, mode, fn) => Promise.race([idb().then(d => new Promise(res => { const t = d.transaction(st, mode), s = t.objectStore(st); let out; const q = fn(s); if (q) q.onsuccess = () => { out = q.result; }; t.oncomplete = () => res(out); t.onerror = t.onabort = () => res(undefined); })).catch(() => undefined), tunggu_(6000, undefined)]);
+  const kv = { get: k => _gagal || _lambat ? Promise.resolve(_mem[k]) : tx('kv', 'readonly', s => s.get(k)).then(v => v !== undefined ? v : _mem[k]), set: (k, v) => { if (_gagal || _lambat) { _mem[k] = v; return Promise.resolve(); } return tx('kv', 'readwrite', s => s.put(v, k)); }, del: k => { delete _mem[k]; return _gagal || _lambat ? Promise.resolve() : tx('kv', 'readwrite', s => s.delete(k)); }, kosong: () => { Object.keys(_mem).forEach(k => delete _mem[k]); return _gagal || _lambat ? Promise.resolve() : tx('kv', 'readwrite', s => s.clear()); } };
   const Q = { all: () => tx('q', 'readonly', s => s.getAll()).then(x => x || []), add: o => tx('q', 'readwrite', s => s.add(o)), put: o => tx('q', 'readwrite', s => s.put(o)), del: id => tx('q', 'readwrite', s => s.delete(id)) };
 
   // ===================== state =====================
@@ -59,13 +68,14 @@
 
   // ===================== umpan balik =====================
   function toast(msg, tipe) { const t = document.createElement('div'); t.className = 'toast ' + (tipe || ''); t.textContent = msg; $('#toasts').appendChild(t); setTimeout(() => t.remove(), tipe === 'er' ? 6000 : 3500); }
-  function modal(html) { $('#modal-root').innerHTML = `<div class="mb" role="dialog" aria-modal="true"><div class="md">${html}</div></div>`; const f = $('#modal-root input:not([type=hidden]),#modal-root select,#modal-root textarea,#modal-root button'); if (f) f.focus(); }
+  function modal(html, opt) { $('#modal-root').innerHTML = `<div class="mb${opt && opt.luar ? ' luar' : ''}" role="dialog" aria-modal="true"><div class="md">${html}</div></div>`; if (opt && opt.luar) { const mb = $('#modal-root .mb'); mb.addEventListener('click', e => { if (e.target === mb) tutup(); }); } // luar: ketuk area kosong menutup (Menu lainnya, info, berkas siap)
+  const f = $('#modal-root input:not([type=hidden]),#modal-root select,#modal-root textarea,#modal-root button'); if (f) f.focus(); }
   const tutup = () => { $('#modal-root').innerHTML = ''; S.prompt = null; };
   document.addEventListener('keydown', e => { if (e.key === 'Escape') tutup(); });
   const konfirmasi = (judul, teks, tombol, bahaya) => new Promise(res => { modal(`<h3>${esc(judul)}</h3><div>${teks}</div><div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn" data-x="0">Batal</button><button class="btn ${bahaya ? 'dg' : 'pri'}" data-x="1">${esc(tombol || 'Lanjutkan')}</button></div>`); $$('#modal-root [data-x]').forEach(b => b.onclick = () => { tutup(); res(b.dataset.x === '1'); }); });
   const tanya = (judul, label, nilai) => new Promise(res => { modal(`<h3>${esc(judul)}</h3><div class="fl"><label for="tq">${esc(label)}</label><textarea id="tq">${esc(nilai || '')}</textarea></div><div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn" data-x="0">Batal</button><button class="btn pri" data-x="1">OK</button></div>`); $$('#modal-root [data-x]').forEach(b => b.onclick = () => { const v = $('#tq').value; tutup(); res(b.dataset.x === '1' ? v : null); }); });
   async function gagal(fn) { try { return await fn(); } catch (e) { toast(e.message || 'Terjadi kesalahan.', 'er'); return undefined; } }
-  function loadScript(src) { return new Promise((res, rej) => { if ($('script[src="' + src + '"]')) return res(); const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Gagal memuat ' + src)); document.head.appendChild(s); }); }
+  const LSP = {}; function loadScript(src) { return LSP[src] || ($('script[src="' + src + '"]') ? Promise.resolve() : (LSP[src] = new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => { delete LSP[src]; s.remove(); rej(new Error('Gagal memuat ' + src + '. Periksa koneksi internet.')); }; document.head.appendChild(s); }))); }
 
   // ===================== data turunan (dihitung di perangkat: instan) =====================
   function subBaris(n) { const D = S.D; if (n.tipe === 'BAB') return D.barisByBab[n.id] || []; if (n.tipe === 'SUBBAB') return (D.barisByBab[n.bab_id] || []).filter(b => b.sub_bab === n.sub_bab); if (n.tipe === 'ITEM') return D.baris.filter(b => b.parent_id === n.id); return D.byId[n.id] ? [D.byId[n.id]] : []; }
@@ -145,14 +155,14 @@
   function shell() {
     const m = menuUser(), nm = S.cfg.NAMA_APLIKASI || 'Instalasi Monitoring Project';
     $('#app').innerHTML = `<div class="shell"><aside class="side" aria-label="Menu utama"><div class="brand"><div class="logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2.5" stroke-linecap="round"><polyline points="3 19 9 12 13 15 21 5"/></svg></div><div><div class="h" style="font-family:var(--fh);font-weight:700;font-size:15px;line-height:1.2">${esc(nm)}</div><div class="cap" style="font-size:10px">Kendali proyek</div></div></div>${m.map(x => `<button class="nv" data-a="go" data-v="${x[0]}" id="nv-${x[0]}">${ic(x[2])}${x[1]}</button>`).join('')}<div class="sp"></div><div class="card" style="padding:12px;background:var(--chip);box-shadow:none"><div style="font-weight:500;font-size:14px">${esc(S.user.nama)}</div><div class="sub sm">${({ ADMIN: 'Admin', SITE_ENGINEER: 'Site Engineer', MONITORING: 'Monitoring' })[S.user.role]}</div><div class="row" style="margin-top:8px"><button class="btn sm" data-a="akun">Akun</button><button class="btn sm gh" data-a="keluar">${ic('logout')}Keluar</button></div></div></aside>
-      <div class="main"><header class="top"><select id="sel-proyek" aria-label="Pilih proyek" style="max-width:320px;min-height:40px"></select><div class="sp"></div><span id="sync" class="chip sync ok" role="button" tabindex="0" data-a="antrean" title="Status sinkronisasi">Online</span><button class="btn sm gh hide" id="btn-pasang" data-a="pasang">${ic('download')}Pasang</button><button class="btn sm gh" data-a="tema" aria-label="Ganti tema">${ic('moon')}</button><button class="btn sm gh" data-a="akun" aria-label="Akun" style="display:none">${ic('users')}</button></header><main class="view" id="view" tabindex="-1"></main></div></div>
+      <div class="main"><header class="top"><select id="sel-proyek" aria-label="Pilih proyek" style="max-width:320px;min-height:40px"></select><div class="sp"></div><span id="sync" class="chip sync ok" role="button" tabindex="0" data-a="antrean" title="Status sinkronisasi">Online</span><button class="btn sm gh hide" id="btn-pasang" data-a="pasang" aria-label="Pasang aplikasi">${ic('download')}<span class="pt">Pasang</span></button><button class="btn sm gh" data-a="tema" aria-label="Ganti tema">${ic('moon')}</button><button class="btn sm gh" data-a="akun" aria-label="Akun" style="display:none">${ic('users')}</button></header><main class="view" id="view" tabindex="-1"></main></div></div>
       <nav class="bottom" aria-label="Menu">${BOTTOM().map(k => { const x = MENU.find(q => q[0] === k); return `<button data-a="go" data-v="${k}" id="bn-${k}">${ic(x[2])}${x[1].split(' ')[0]}</button>`; }).join('')}<button data-a="lainnya" id="bn-lain">${ic('more')}Lainnya</button></nav>`;
-    isiProyek(); updSync(); if (window.__pasang || /iphone|ipad/i.test(navigator.userAgent) && !navigator.standalone) $('#btn-pasang').classList.remove('hide');
+    isiProyek(); updSync(); segarkanPasang();
   }
   function isiProyek() { const s = $('#sel-proyek'); if (!s) return; s.innerHTML = S.proyek.length ? S.proyek.map(p => `<option value="${p.id}" ${p.id === S.pid ? 'selected' : ''}>${esc(p.nama)}${p.status === 'ARSIP' ? ' (arsip)' : ''}</option>`).join('') : '<option>Belum ada proyek</option>'; s.onchange = () => { muatProyek(s.value, true); }; }
   function setNav() { $$('.nv,.bottom button').forEach(b => b.classList.remove('on')); const a = $('#nv-' + S.view), b = $('#bn-' + S.view); if (a) a.classList.add('on'); if (b) b.classList.add('on'); else if ($('#bn-lain') && !BOTTOM().includes(S.view)) $('#bn-lain').classList.add('on'); }
   function go(v, scroll) { if (!MENU.find(m => m[0] === v && m[3][ri()])) v = 'dashboard'; S.view = v; if (location.hash !== '#' + v) history.replaceState(null, '', '#' + v); render(); if (scroll !== false) window.scrollTo(0, 0); }
-  function render() { if (!S.user) return; const f = V[S.view] || V.dashboard; S.editing = false; const v = $('#view'); if (!v) return; v.innerHTML = f(); const p = AFTER[S.view]; if (p) p(); setNav(); }
+  function render() { if (!S.user) return; const f = V[S.view] || V.dashboard; S.editing = false; const v = $('#view'); if (!v) return; v.innerHTML = f(); const p = AFTER[S.view]; if (p) p(); setNav(); if (S.view === 'laporan' || S.view === 'material') siapEkspor(); }
   function renderSoft() { isiProyek(); if (!S.editing && ['dashboard', 'kurva', 'laporan', 'portofolio'].includes(S.view)) render(); else if (S.view === 'material' || S.view === 'input') { if (!S.editing) render(); } }
 
   // ===================== auth =====================
@@ -174,7 +184,7 @@
     else if (portal === 'staf') form = `<form id="f-login" class="col" autocomplete="on">${alat.replace(/LU/g, 'lu').replace(/LP/g, 'lp').replace(/LI/g, 'li').replace(/LB/g, 'lb')}<div class="sub sm">Akun dibuat oleh Admin. Admin atau Site Engineer dikenali otomatis dari akun Anda.</div></form>`;
     else if (mode === 'masuk') form = `<form id="f-login-mon" class="col" autocomplete="on">${alat.replace(/LU/g, 'mu').replace(/LP/g, 'mp').replace(/LI/g, 'mi').replace(/LB/g, 'mb')}<div class="sub sm">Portal Monitoring: hanya melihat progres proyek.</div><button type="button" class="btn" id="lnk-daftar" data-a="mode" data-v="daftar">Belum punya akun? Daftar sebagai Monitoring</button><div class="sub sm" id="ket-daftar"></div></form>`;
     else form = `<form id="f-daftar" class="col" autocomplete="on"><h3>Daftar sebagai Monitoring</h3><div class="fl"><label for="dn">Nama lengkap</label><input id="dn" autocomplete="name" required></div><div class="fl"><label for="dm">Email atau username</label><input id="dm" autocomplete="email" autocapitalize="off" required><span class="hint">Dipakai untuk masuk.</span></div><div class="fl"><label for="di">Instansi atau perusahaan (opsional)</label><input id="di" autocomplete="organization"></div><div class="fl" id="fl-kode" style="display:none"><label for="dk">Kode pendaftaran</label><input id="dk" autocomplete="off"><span class="hint">Minta kode kepada Admin proyek.</span></div><div class="fl"><label for="dp">Sandi (minimal 8 karakter)</label><input id="dp" type="password" autocomplete="new-password" required minlength="8"></div><div class="fl"><label for="dp2">Ulangi sandi</label><input id="dp2" type="password" autocomplete="new-password" required></div><label class="row sm"><input type="checkbox" id="dg"> Ingat saya di perangkat ini (7 hari)</label><button class="btn pri" id="db" type="submit">Daftar dan masuk</button><div class="sub sm" id="ket-daftar"></div><button type="button" class="btn gh" data-a="mode" data-v="masuk">Sudah punya akun? Masuk</button></form>`;
-    $('#app').innerHTML = `<div class="login"><div class="card col" style="gap:14px"><div class="row"><div class="logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2.5" stroke-linecap="round"><polyline points="3 19 9 12 13 15 21 5"/></svg></div><div><h2>${esc(nm)}</h2><div class="sub">Pilih jenis akses</div></div></div><div class="seg" role="tablist" aria-label="Jenis akses" style="display:flex">${tab('staf', 'Site Engineer / Admin')}${tab('monitoring', 'Monitoring')}</div><div id="lg-msg" role="alert" class="chip er" style="display:none;text-transform:none;white-space:normal;justify-content:flex-start"></div>${form}${window.GAS_URL.indexOf('GANTI_DENGAN') >= 0 ? '<div class="sub sm"><b style="color:var(--er)">GAS_URL belum diisi di config.js.</b></div>' : ''}<div class="sub sm tc mut" id="ver">Aplikasi V${VERSI_APP}</div></div></div>`;
+    $('#app').innerHTML = `<div class="login"><div class="card col" style="gap:14px"><div class="row"><div class="logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2.5" stroke-linecap="round"><polyline points="3 19 9 12 13 15 21 5"/></svg></div><div><h2>${esc(nm)}</h2><div class="sub">Pilih jenis akses</div></div></div><div class="seg" role="tablist" aria-label="Jenis akses" style="display:flex">${tab('staf', 'Site Engineer / Admin')}${tab('monitoring', 'Monitoring')}</div><div id="lg-msg" role="alert" class="chip er" style="display:none;text-transform:none;white-space:normal;justify-content:flex-start"></div>${form}${window.GAS_URL.indexOf('GANTI_DENGAN') >= 0 ? '<div class="sub sm"><b style="color:var(--er)">GAS_URL belum diisi di config.js.</b></div>' : ''}${kartuPasang()}<div class="sub sm tc mut" id="ver">Aplikasi V${VERSI_APP}</div></div></div>`;
     if (pesan) pesanLogin(pesan, 'er'); if (o.sukses) pesanLogin(o.sukses, 'ok'); terapkanInfo(infoDaftar());
     const f1 = $('#f-login'), f2 = $('#f-login-mon'), f3 = $('#f-daftar');
     const f4 = $('#f-lupa'), f5 = $('#f-reset'); if (f4) f4.onsubmit = e => { e.preventDefault(); prosesLupa($('#rk-b')); }; if (f5) { f5.onsubmit = e => { e.preventDefault(); prosesReset($('#rs-ok')); }; mulaiJeda(o.jeda || 0); }
@@ -226,7 +236,7 @@
     S.view = tentukanView(); shell(); if (r.muat) await terapkanAntrean(); else await pilihAwal(); render(); flushAntrean();
   }
   async function mulai(dariCache) {
-    let b = dariCache ? await kv.get('boot') : null;
+    let b = dariCache ? await Promise.race([kv.get('boot'), tunggu_(1500, null)]) : null; // cache lokal macet? lanjut ke jaringan
     if (b) { terapkanBoot(b); shell(); const awal = (location.hash || '').slice(1); S.view = awal && menuUser().find(m => m[0] === awal) ? awal : 'dashboard'; await pilihAwal(); }
     try { const n = await api('auth.boot'); await kv.set('boot', n); const baru = !S.user; terapkanBoot(n); if (baru) { shell(); const awal = (location.hash || '').slice(1); S.view = awal && menuUser().find(m => m[0] === awal) ? awal : 'dashboard'; } else { isiProyek(); } if (!S.pid || !S.proyek.find(p => p.id === S.pid)) await pilihAwal(); else if (b) muatProyek(S.pid, true); else await pilihAwal(); render(); flushAntrean(); }
     catch (e) { if (e.offline && b) { toast('Mode offline: memakai data tersimpan.', 'wr'); } else if (!b) { throw e; } }
@@ -387,7 +397,7 @@
       `<div class="card pad0" style="margin-top:14px"><div class="tw"><table><thead><tr><th>Tanggal</th><th>Material</th><th class="n">Sistem</th><th class="n">Fisik</th><th class="n">Selisih</th><th>Petugas</th></tr></thead><tbody>${S.data.opname.slice().reverse().slice(0, 40).map(o => { const b = D.byId[o.wbs_id] || {}; return `<tr><td class="num">${TGL(o.tanggal)}</td><td>${namaB(b)}</td><td class="n num">${N(o.sistem, 2)}</td><td class="n num">${N(o.fisik, 2)}</td><td class="n num"><span class="chip ${Math.abs(o.selisih) < 1e-6 ? 'ok' : 'wr'}">${o.selisih > 0 ? '+' : ''}${N(o.selisih, 2)}</span></td><td>${esc(o.petugas)}</td></tr>`; }).join('') || '<tr><td colspan="6" class="empty">Belum ada opname.</td></tr>'}</tbody></table></div></div>`;
     }
     const kr = S.kr || [];
-    return head + tabs + (w ? `<div class="card"><h3>Catat material datang</h3><div class="form" style="margin:10px 0"><div class="fl"><label for="md-tgl">Tanggal datang</label><input type="date" id="md-tgl" data-i="mf" value="${S.data.hari_ini}" max="${S.data.hari_ini}"></div><div class="fl"><label for="md-sj">Nomor surat jalan</label><input id="md-sj" data-i="mf" maxlength="60" placeholder="mis. SJ-0312"></div>
+    return head + tabs + `<div class="row" style="justify-content:flex-end;margin-bottom:10px"><button class="btn" data-a="md-pdf">${ic('download')}Rekap PDF</button></div>` + (w ? `<div class="card"><h3>Catat material datang</h3><div class="form" style="margin:10px 0"><div class="fl"><label for="md-tgl">Tanggal datang</label><input type="date" id="md-tgl" data-i="mf" value="${S.data.hari_ini}" max="${S.data.hari_ini}"></div><div class="fl"><label for="md-sj">Nomor surat jalan</label><input id="md-sj" data-i="mf" maxlength="60" placeholder="mis. SJ-0312"></div>
       <div class="fl full"><label for="md-file">Foto atau PDF surat jalan (opsional)</label><input type="file" id="md-file" data-i="mf" accept="image/*,application/pdf"></div><div class="fl full"><label for="md-q">Cari material untuk ditambahkan</label><input id="md-q" type="search" placeholder="ketik uraian atau ukuran, mis. pipa 3" data-i="mcari" autocomplete="off"><div class="list card pad0 hide" id="md-hasil" style="max-height:240px;overflow:auto;margin-top:6px"></div></div></div>
       <div id="md-kr">${krHtml()}</div><div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn pri" data-a="md-simpan">Simpan material datang</button></div></div>` : '') +
       `<div class="card pad0" style="margin-top:14px"><div class="tw"><table><thead><tr><th>Tanggal</th><th>Surat jalan</th><th>Material</th><th class="n">Qty</th><th>Sumber</th><th>Pencatat</th><th></th></tr></thead><tbody>${S.data.material.slice().sort((a, b) => a.tanggal < b.tanggal ? 1 : -1).slice(0, 60).map(m => { const b = D.byId[m.wbs_id] || {}; return `<tr><td class="num">${TGL(m.tanggal)}</td><td>${esc(m.no_sj || '-')}${m.berkas_id ? ` <button class="btn sm gh" data-a="berkas" data-f="${m.berkas_id}">Lihat</button>` : ''}</td><td>${namaB(b)}</td><td class="n num">${N(m.qty, 2)} ${esc(b.satuan)}</td><td>${chipSup(m.sumber)}</td><td>${esc(m.oleh)}</td><td>${w ? `<button class="btn sm gh" data-a="md-batal" data-id="${m.id}" aria-label="Batalkan">${ic('trash')}</button>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="7" class="empty">Belum ada material datang.</td></tr>'}</tbody></table></div></div>`;
@@ -407,8 +417,69 @@
     const payload = { id: S.pid, tanggal: $('#md-tgl').value, no_surat_jalan: $('#md-sj').value, berkas_id, rows, client_id: uuid() };
     const r = await gagal(() => kirim('material.simpan', payload, 'Material datang')); if (r) { S.kr = []; S.editing = false; (r.peringatan || []).forEach(w => toast(w, 'wr')); toast(r.antri ? 'Tersimpan offline.' : 'Material datang tersimpan.', 'ok'); render(); }
   };
+  A['md-pdf'] = () => { const ms = S.data.material; if (!ms.length) return toast('Belum ada material datang untuk direkap.', 'er'); const tg = ms.map(m => m.tanggal).sort(), dari = tg[0], sampai = tg[tg.length - 1] > S.data.hari_ini ? tg[tg.length - 1] : S.data.hari_ini;
+    modal(`<h3>Rekap material datang (PDF)</h3><div class="sub sm" style="margin-bottom:10px">Pilih periode tanggal datang. Rekap berisi rincian per surat jalan dan total per material terhadap BQ.</div><div class="form"><div class="fl"><label for="rk-dari">Dari tanggal</label><input type="date" id="rk-dari" value="${dari}"></div><div class="fl"><label for="rk-sampai">Sampai tanggal</label><input type="date" id="rk-sampai" value="${sampai}"></div></div><div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn" data-a="tutup">Batal</button><button class="btn pri" id="rk-ok" data-a="md-pdf-ok">Buat PDF</button></div>`); };
+  A['md-pdf-ok'] = async el => { const dari = $('#rk-dari').value, sampai = $('#rk-sampai').value; if (!dari || !sampai) return toast('Isi kedua tanggal.', 'er'); if (dari > sampai) return toast('Tanggal awal tidak boleh setelah tanggal akhir.', 'er');
+    const D = S.D, d = S.data, ms = d.material.filter(m => m.tanggal >= dari && m.tanggal <= sampai).sort((a, b) => a.tanggal === b.tanggal ? String(a.no_sj || '').localeCompare(String(b.no_sj || '')) : a.tanggal < b.tanggal ? -1 : 1); if (!ms.length) return toast('Tidak ada material datang pada periode ini.', 'er');
+    await sibuk(el, 'Membuat PDF...', () => gagal(async () => {
+      const { doc, y: y0 } = await mulaiPdf(d.proyek.nama, ['Rekap material datang', 'Periode ' + TGL(dari) + ' - ' + TGL(sampai), d.proyek.bq_no ? 'BQ ' + d.proyek.bq_no : '']); let y = y0;
+      const sj = new Set(ms.map(m => m.tanggal + '|' + (m.no_sj || ''))).size, per = {}; ms.forEach(m => { per[m.wbs_id] = (per[m.wbs_id] || 0) + m.qty; });
+      y = tabelPdf(doc, y, 'Ringkasan', ['Pengiriman (surat jalan)', 'Jenis material', 'Catatan datang'], [[String(sj), String(Object.keys(per).length), String(ms.length)]], { 0: { halign: 'center' }, 1: { halign: 'center' }, 2: { halign: 'center' } });
+      y = tabelPdf(doc, y, 'Rincian material datang', ['Tanggal', 'No. surat jalan', 'Material', 'Qty', 'Sumber', 'Pencatat'], ms.map(m => { const b = D.byId[m.wbs_id] || {}; return [TGL(m.tanggal), m.no_sj || '-', namaTx(b), N(m.qty, 2) + ' ' + (b.satuan || ''), (SUP[m.sumber] || [m.sumber || '-'])[0], m.oleh || '-']; }), { 0: { cellWidth: 24 }, 1: { cellWidth: 26 }, 3: { halign: 'right', cellWidth: 28 }, 4: { cellWidth: 16 }, 5: { cellWidth: 24 } });
+      y = tabelPdf(doc, y, 'Rekap per material', ['Material', 'Bab', 'BQ', 'Datang (periode)', 'Datang (kumulatif)', 'Belum datang'], D.baris.filter(b => per[b.id]).map(b => { const kum = D.datang[b.id] || 0; return [namaTx(b), b.bab, N(b.qty, 2) + ' ' + b.satuan, N(per[b.id], 2), N(kum, 2), N(Math.max(0, b.qty - kum), 2)]; }), { 1: { halign: 'center', cellWidth: 12 }, 2: { halign: 'right', cellWidth: 26 }, 3: { halign: 'right', cellWidth: 24 }, 4: { halign: 'right', cellWidth: 26 }, 5: { halign: 'right', cellWidth: 22 } });
+      kakiPdf(doc); tutup(); await unduhBerkas(doc.output('blob'), 'Rekap-Material-Datang-' + dari + '_' + sampai + '.pdf'); })); };
   A['md-batal'] = async el => { if (!await konfirmasi('Batalkan catatan?', 'Catatan material datang ini akan dibatalkan.', 'Batalkan', true)) return; const r = await gagal(() => kirim('material.batal', { id: S.pid, mid: el.dataset.id })); if (r) { toast('Dibatalkan.', 'ok'); render(); } };
   A['op-simpan'] = async () => { const rows = $$('[data-i="ofis"]').filter(e => e.value !== '').map(e => ({ wbs_id: e.dataset.id, qty_fisik: parseFloat(e.value) })); if (!rows.length) return toast('Isi qty fisik minimal satu baris.', 'er'); const r = await gagal(() => kirim('opname.simpan', { id: S.pid, tanggal: $('#op-tgl').value, rows })); if (r) { toast('Opname tersimpan.', 'ok'); S.editing = false; render(); } };
+
+  // ===================== EKSPOR: PDF & EXCEL (desktop, iOS, Android) =====================
+  const hp = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const kb = n => n > 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+  function siapEkspor() { // muat pustaka PDF/Excel di latar saat halaman ekspor dibuka, supaya tombol langsung bereaksi
+    if (!navigator.onLine || (navigator.connection && navigator.connection.saveData)) return;
+    const muat = () => { const w = S.view; if (w !== 'laporan' && w !== 'material') return; const p = [loadScript('vendor/jspdf.umd.min.js').then(() => loadScript('vendor/jspdf.plugin.autotable.min.js'))]; if (w === 'laporan') p.push(loadScript('vendor/xlsx.full.min.js')); Promise.all(p).catch(() => { }); };
+    (window.requestIdleCallback || (f => setTimeout(f, 600)))(muat);
+  }
+  function simpanBlob(blob, nama) { const url = URL.createObjectURL(blob), a = document.createElement('a'); a.href = url; a.download = nama; a.rel = 'noopener'; a.style.display = 'none'; document.body.appendChild(a); a.click(); setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 60000); }
+  async function unduhBerkas(blob, nama) { // desktop: unduh langsung. HP: lembar berbagi (Simpan ke Berkas / Drive / WhatsApp); bila tidak bisa: dialog dengan tombol Unduh dan Buka
+    if (!hp()) { simpanBlob(blob, nama); toast(nama + ' diunduh.', 'ok'); return; }
+    let file = null; try { file = new File([blob], nama, { type: blob.type }); } catch (e) { }
+    if (file && navigator.canShare && navigator.share && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: nama }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+    dialogBerkas(blob, nama, file);
+  }
+  function dialogBerkas(blob, nama, file) {
+    if (S._brk) { try { URL.revokeObjectURL(S._brk.url); } catch (e) { } }
+    const url = URL.createObjectURL(blob), bagi = !!(file && navigator.canShare && navigator.share && navigator.canShare({ files: [file] })); S._brk = { url, file, nama };
+    modal(`<h3>Berkas siap</h3><div class="sub" style="margin-bottom:12px">${esc(nama)} · ${kb(blob.size)}</div><div class="col" style="gap:10px">${bagi ? '<button class="btn pri" data-a="brk-bagi">Bagikan / Simpan</button>' : ''}<a class="btn ${bagi ? '' : 'pri'}" href="${url}" download="${esc(nama)}">Unduh</a><a class="btn" href="${url}" target="_blank" rel="noopener">Buka</a></div><div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn gh" data-a="tutup">Tutup</button></div>`, { luar: true });
+  }
+  A['brk-bagi'] = async () => { const b = S._brk; if (!b) return; try { await navigator.share({ files: [b.file], title: b.nama }); tutup(); } catch (e) { if (!e || e.name !== 'AbortError') toast('Berbagi tidak tersedia di perangkat ini. Gunakan Unduh.', 'wr'); } };
+  async function sibuk(el, teks, fn) { const t = el && el.innerHTML; if (el) { if (el.dataset.sibuk) return; el.dataset.sibuk = '1'; el.disabled = true; el.textContent = teks; } try { return await fn(); } finally { if (el) { el.disabled = false; el.innerHTML = t; delete el.dataset.sibuk; } } }
+  // teks PDF memakai huruf standar (WinAnsi): ganti tanda khusus, buang karakter di luar jangkauan
+  const txp = v => String(v == null ? '' : v).replace(/[\u2013\u2014]/g, '-').replace(/[\u00B7\u2022]/g, '-').replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/\u00B5|\u03BC/g, 'u').replace(/\u2264/g, '<=').replace(/\u2265/g, '>=').replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]/g, '');
+  const namaTx = b => txp((b.uraian || '') + (b.size ? ' ' + b.size : ''));
+  async function mulaiPdf(judul, baris) {
+    await loadScript('vendor/jspdf.umd.min.js'); await loadScript('vendor/jspdf.plugin.autotable.min.js');
+    const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' }), W = doc.internal.pageSize.getWidth(); let y = 17;
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.setTextColor(15, 23, 42); const jd = doc.splitTextToSize(txp(judul), W - 28); doc.text(jd, 14, y); y += jd.length * 6.4;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(71, 85, 105); baris.filter(Boolean).forEach(b => { doc.text(txp(b), 14, y); y += 5; });
+    doc.setDrawColor(16, 185, 129); doc.setLineWidth(.6); doc.line(14, y, W - 14, y); return { doc, y: y + 7 };
+  }
+  function tabelPdf(doc, y, judul, kepala, isi, kolom) {
+    if (y > 252) { doc.addPage(); y = 17; }
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(15, 23, 42); doc.text(txp(judul), 14, y);
+    doc.autoTable({ startY: y + 2.5, head: [kepala.map(txp)], body: isi.length ? isi.map(r => r.map(txp)) : [[{ content: 'Tidak ada data.', colSpan: kepala.length, styles: { halign: 'center', textColor: [100, 116, 139] } }]], theme: 'grid', showHead: 'everyPage', margin: { left: 14, right: 14, top: 17, bottom: 17 },
+      styles: { font: 'helvetica', fontSize: 8, cellPadding: 1.6, lineColor: [203, 213, 225], lineWidth: .1, textColor: [15, 23, 42], overflow: 'linebreak', valign: 'middle' }, headStyles: { fillColor: [15, 23, 42], textColor: 255, fontStyle: 'bold' }, alternateRowStyles: { fillColor: [248, 250, 252] }, columnStyles: kolom || {}, didParseCell: h => { const k = (kolom || {})[h.column.index]; if (h.section === 'head' && k && k.halign) h.cell.styles.halign = k.halign; } });
+    return doc.lastAutoTable.finalY + 8;
+  }
+  function teksPdf(doc, y, judul, isi) {
+    const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(); if (y > H - 40) { doc.addPage(); y = 17; }
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(15, 23, 42); doc.text(txp(judul), 14, y); y += 5; doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(30, 41, 59);
+    doc.splitTextToSize(txp(isi || '-'), W - 28).forEach(l => { if (y > H - 20) { doc.addPage(); y = 17; } doc.text(l, 14, y); y += 4.4; }); return y + 4;
+  }
+  function kakiPdf(doc) {
+    const n = doc.getNumberOfPages(), W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), kiri = (S.cfg.NAMA_APLIKASI || 'Instalasi Monitoring Project') + ' - dibuat ' + TGL(S.data.hari_ini);
+    for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(100, 116, 139); doc.text(txp(kiri), 14, H - 8); doc.text('Halaman ' + i + ' dari ' + n, W - 14, H - 8, { align: 'right' }); }
+  }
+  const KN = { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' } };
 
   // ===================== LAPORAN MINGGUAN =====================
   const senin = s => { const n = Logika.hari(s); return Logika.teks(n - ((new Date(n * 864e5).getUTCDay() + 6) % 7)); };
@@ -423,7 +494,7 @@
     const datang = d.material.filter(m => m.tanggal >= awal && m.tanggal <= akhir), opn = d.opname.filter(o => o.tanggal >= awal && o.tanggal <= akhir), cat = d.laporan.find(x => x.minggu_awal === awal) || {};
     const ws = []; for (let t = senin(hi); t >= senin(k.mulai) && ws.length < 80; t = Logika.teks(Logika.hari(t) - 7)) ws.push(t);
     S._lap = { awal, akhir, rl, rl0, rc, dev, bab, pasang, datang, opn };
-    return `<div class="row wrap noprint" style="margin-bottom:14px"><div><h1>Laporan Mingguan</h1><div class="sub">Dibuat otomatis dari data progres dan material.</div></div><div class="sp"></div><div class="fl" style="min-width:230px"><label for="lp-w">Minggu</label><select id="lp-w" data-i="minggu">${ws.map(t => `<option value="${t}" ${t === awal ? 'selected' : ''}>${TGL(t)} – ${TGL(Logika.teks(Logika.hari(t) + 6))}</option>`).join('')}</select></div><button class="btn" data-a="cetak">${ic('download')}Cetak / PDF</button><button class="btn" data-a="lap-xls">${ic('file')}Excel</button></div>
+    return `<div class="row wrap noprint" style="margin-bottom:14px"><div><h1>Laporan Mingguan</h1><div class="sub">Dibuat otomatis dari data progres dan material.</div></div><div class="sp"></div><div class="fl" style="min-width:230px"><label for="lp-w">Minggu</label><select id="lp-w" data-i="minggu">${ws.map(t => `<option value="${t}" ${t === awal ? 'selected' : ''}>${TGL(t)} – ${TGL(Logika.teks(Logika.hari(t) + 6))}</option>`).join('')}</select></div><button class="btn" data-a="lap-pdf">${ic('download')}PDF</button><button class="btn" data-a="lap-xls">${ic('file')}Excel</button><button class="btn desk-only" data-a="cetak">Cetak</button></div>
     <div class="card"><h2>${esc(d.proyek.nama)}</h2><div class="sub">Laporan mingguan ${TGL(awal)} – ${TGL(akhir)}${d.proyek.bq_no ? ' · BQ ' + esc(d.proyek.bq_no) : ''}</div>
     <div class="grid g4" style="margin-top:14px"><div><div class="cap">Progres minggu ini</div><div class="num" style="font-size:24px">+${N(Math.max(0, rl - rl0), 2)} pp</div></div><div><div class="cap">Kumulatif realisasi</div><div class="num" style="font-size:24px">${P(rl)}</div></div><div><div class="cap">Kumulatif rencana</div><div class="num" style="font-size:24px">${P(rc)}</div></div><div><div class="cap">Deviasi</div><div class="num" style="font-size:24px">${dev > 0 ? '+' : ''}${N(dev, 2)} pp</div><div>${chipSt(Logika.status(dev, th()))}</div></div></div></div>
     <div class="card" style="margin-top:14px"><h3>Progres per bab</h3><div class="tw"><table><thead><tr><th>Bab</th><th class="n">Bobot</th><th class="n">Awal minggu</th><th class="n">Akhir minggu</th><th class="n">Naik</th></tr></thead><tbody>${bab.map(x => `<tr><td>Bab ${esc(x.b.bab)} · ${esc(x.b.uraian)}</td><td class="n num">${P(D.bobotBab[x.b.id])}</td><td class="n num">${P(x.z, 1)}</td><td class="n num">${P(x.a, 1)}</td><td class="n num">${x.a - x.z > 0.004 ? '+' + N(x.a - x.z, 1) : '-'}</td></tr>`).join('')}</tbody></table></div></div>
@@ -435,10 +506,20 @@
   I.minggu = el => { S.minggu = el.value; render(); }; I.lcat = () => { S.editing = true; };
   A['lap-simpan'] = async () => { const r = await gagal(() => kirim('laporan.simpanCatatan', { id: S.pid, minggu_awal: S._lap.awal, kendala: $('#lp-k').value, rencana: $('#lp-r').value })); if (r) { S.editing = false; toast('Catatan tersimpan.', 'ok'); render(); } };
   A.cetak = () => window.print();
-  A['lap-xls'] = async () => { await gagal(async () => { await loadScript('vendor/xlsx.full.min.js'); const L = S._lap, D = S.D, wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Proyek', S.data.proyek.nama], ['Minggu', L.awal + ' s.d. ' + L.akhir], ['Realisasi kumulatif (%)', L.rl], ['Rencana kumulatif (%)', L.rc], ['Deviasi (pp)', L.dev], ['Progres minggu ini (pp)', Math.max(0, L.rl - L.rl0)]]), 'Ringkasan');
+  A['lap-pdf'] = async el => { const L = S._lap; if (!L) return; const D = S.D, d = S.data, cat = d.laporan.find(x => x.minggu_awal === L.awal) || {};
+    await sibuk(el, 'Membuat PDF...', () => gagal(async () => {
+      const { doc, y: y0 } = await mulaiPdf(d.proyek.nama, ['Laporan mingguan ' + TGL(L.awal) + ' - ' + TGL(L.akhir), d.proyek.bq_no ? 'BQ ' + d.proyek.bq_no : '']); let y = y0;
+      y = tabelPdf(doc, y, 'Ringkasan', ['Progres minggu ini', 'Kumulatif realisasi', 'Kumulatif rencana', 'Deviasi', 'Status'], [['+' + N(Math.max(0, L.rl - L.rl0), 2) + ' pp', P(L.rl), P(L.rc), (L.dev > 0 ? '+' : '') + N(L.dev, 2) + ' pp', (ST[Logika.status(L.dev, th())] || ST.SESUAI)[0]]]);
+      y = tabelPdf(doc, y, 'Progres per bab', ['Bab', 'Bobot', 'Awal minggu', 'Akhir minggu', 'Naik'], L.bab.map(x => ['Bab ' + x.b.bab + ' - ' + x.b.uraian, P(D.bobotBab[x.b.id]), P(x.z, 1), P(x.a, 1), x.a - x.z > 0.004 ? '+' + N(x.a - x.z, 1) : '-']), KN);
+      y = tabelPdf(doc, y, 'Pemasangan minggu ini', ['Pekerjaan', 'Bab', 'Terpasang', 'Kontribusi (pp)'], L.pasang.map(x => [namaTx(x.b), x.b.bab, N(x.q, 2) + ' ' + x.b.satuan, '+' + N(x.poin, 3)]), { 1: { halign: 'center', cellWidth: 14 }, 2: { halign: 'right', cellWidth: 34 }, 3: { halign: 'right', cellWidth: 30 } });
+      y = tabelPdf(doc, y, 'Material datang', ['Tanggal', 'Material', 'Qty', 'Surat jalan'], L.datang.map(m => { const b = D.byId[m.wbs_id] || {}; return [TGL(m.tanggal), namaTx(b), N(m.qty, 2) + ' ' + (b.satuan || ''), m.no_sj || '-']; }), { 0: { cellWidth: 24 }, 2: { halign: 'right', cellWidth: 32 }, 3: { cellWidth: 30 } });
+      y = tabelPdf(doc, y, 'Stock opname', ['Tanggal', 'Material', 'Selisih'], L.opn.map(o => { const b = D.byId[o.wbs_id] || {}; return [TGL(o.tanggal), namaTx(b), (o.selisih > 0 ? '+' : '') + N(o.selisih, 2)]; }), { 0: { cellWidth: 24 }, 2: { halign: 'right', cellWidth: 30 } });
+      y = teksPdf(doc, y, 'Kendala', cat.kendala); teksPdf(doc, y, 'Rencana minggu depan', cat.rencana); kakiPdf(doc);
+      await unduhBerkas(doc.output('blob'), 'Laporan-Mingguan-' + L.awal + '.pdf'); })); };
+  A['lap-xls'] = async el => { await sibuk(el, 'Membuat Excel...', () => gagal(async () => { await loadScript('vendor/xlsx.full.min.js'); const L = S._lap, D = S.D, wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Proyek', S.data.proyek.nama], ['Minggu', L.awal + ' s.d. ' + L.akhir], ['Realisasi kumulatif (%)', L.rl], ['Rencana kumulatif (%)', L.rc], ['Deviasi (pp)', L.dev], ['Progres minggu ini (pp)', Math.max(0, L.rl - L.rl0)]]), 'Ringkasan');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Bab', 'Uraian', 'Bobot (%)', 'Awal minggu (%)', 'Akhir minggu (%)']].concat(L.bab.map(x => [x.b.bab, x.b.uraian, +D.bobotBab[x.b.id].toFixed(4), +x.z.toFixed(2), +x.a.toFixed(2)]))), 'Per Bab');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Pekerjaan', 'Ukuran', 'Bab', 'Qty terpasang', 'Satuan', 'Kontribusi (pp)']].concat(L.pasang.map(x => [x.b.uraian, x.b.size, x.b.bab, x.q, x.b.satuan, +x.poin.toFixed(4)]))), 'Pemasangan');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Tanggal', 'Material', 'Ukuran', 'Qty', 'Satuan', 'Surat jalan']].concat(L.datang.map(m => { const b = D.byId[m.wbs_id] || {}; return [m.tanggal, b.uraian, b.size, m.qty, b.satuan, m.no_sj]; }))), 'Material Datang'); XLSX.writeFile(wb, 'Laporan-Mingguan-' + L.awal + '.xlsx'); }); };
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Tanggal', 'Material', 'Ukuran', 'Qty', 'Satuan', 'Surat jalan']].concat(L.datang.map(m => { const b = D.byId[m.wbs_id] || {}; return [m.tanggal, b.uraian, b.size, m.qty, b.satuan, m.no_sj]; }))), 'Material Datang'); await unduhBerkas(new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'Laporan-Mingguan-' + L.awal + '.xlsx'); })); };
 
   // ===================== BQ, JADWAL, SUPPLY, IMPOR =====================
   V.bq = wajib(() => {
@@ -557,10 +638,48 @@
     $('#a-em').onclick = async () => { const r = await gagal(() => api('auth.setEmail', { email: $('#a-e').value, sandi: $('#a-ep').value })); if (r) { S.user.email = r.email; $('#a-ep').value = ''; toast(r.email ? 'Email pemulihan disimpan.' : 'Email pemulihan dihapus.', 'ok'); } }; };
   A.keluar = () => keluar(false);
   A.go = el => go(el.dataset.v); A.buka = el => { muatProyek(el.dataset.id, true); go('dashboard'); };
-  A.lainnya = () => { const rest = menuUser().filter(m => !BOTTOM().includes(m[0])); modal(`<h3>Menu lainnya</h3><div class="list">${rest.map(m => `<button class="nv" data-a="go-tutup" data-v="${m[0]}" style="min-height:48px">${ic(m[2])}${m[1]}</button>`).join('')}<button class="nv" data-a="akun" style="min-height:48px">${ic('users')}Akun</button><button class="nv" data-a="keluar" style="min-height:48px">${ic('logout')}Keluar</button></div>`); };
+  A.lainnya = () => { const rest = menuUser().filter(m => !BOTTOM().includes(m[0])); modal(`<h3>Menu lainnya</h3><div class="list">${rest.map(m => `<button class="nv" data-a="go-tutup" data-v="${m[0]}" style="min-height:48px">${ic(m[2])}${m[1]}</button>`).join('')}${terpasang() ? '' : `<button class="nv" data-a="pasang" style="min-height:48px">${ic('download')}Pasang Aplikasi</button>`}<button class="nv" data-a="akun" style="min-height:48px">${ic('users')}Akun</button><button class="nv" data-a="keluar" style="min-height:48px">${ic('logout')}Keluar</button></div>`, { luar: true }); };
   A['go-tutup'] = el => { tutup(); go(el.dataset.v); };
   A.tema = () => { const g = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'; document.documentElement.setAttribute('data-theme', g); try { localStorage.setItem('imp_tema', g); } catch (e) { } };
-  A.pasang = async () => { if (window.__pasang) { window.__pasang.prompt(); await window.__pasang.userChoice; window.__pasang = null; const b = $('#btn-pasang'); if (b) b.classList.add('hide'); } else modal('<h3>Pasang di iPhone/iPad</h3><ol><li>Buka halaman ini di <b>Safari</b>.</li><li>Ketuk tombol <b>Bagikan</b> (kotak dengan panah ke atas).</li><li>Pilih <b>Tambah ke Layar Utama</b>, lalu ketuk <b>Tambah</b>.</li></ol><p class="sub">Untuk komputer: gunakan ikon pasang di bilah alamat Chrome atau Edge.</p><div class="row" style="justify-content:flex-end"><button class="btn pri" data-a="tutup">Mengerti</button></div>'); };
+  // ===================== PASANG APLIKASI (PWA) =====================
+  const UA_ = navigator.userAgent || '';
+  let _baruTerpasang = false; // diset saat 'appinstalled': tab browser yang sama tidak perlu lagi menawarkan Pasang
+  const terpasang = () => { try { return _baruTerpasang || (window.matchMedia && (matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches)) || navigator.standalone === true; } catch (e) { return false; } };
+  const platform = () => /iPhone|iPad|iPod/i.test(UA_) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ? 'ios' : /Android/i.test(UA_) ? 'android' : 'desktop';
+  const peramban = () => {
+    if (/FBAN|FBAV|Instagram|Line\/|MicroMessenger|WhatsApp|Snapchat|TikTok|musical_ly|GSA\/|; wv\)|\bwv\b/i.test(UA_)) return 'inapp';
+    if (/CriOS/i.test(UA_)) return 'chrome-ios'; if (/FxiOS/i.test(UA_)) return 'firefox-ios'; if (/EdgiOS/i.test(UA_)) return 'edge-ios';
+    if (/SamsungBrowser/i.test(UA_)) return 'samsung'; if (/Edg\//i.test(UA_)) return 'edge'; if (/Firefox/i.test(UA_)) return 'firefox'; if (/OPR\//i.test(UA_)) return 'opera';
+    if (/Chrome/i.test(UA_)) return 'chrome'; if (/Safari/i.test(UA_)) return 'safari'; return 'lain'; };
+  const pasangTutup = () => { try { return Date.now() - Number(localStorage.getItem('imp_pasang_x') || 0) < 7 * 864e5; } catch (e) { return false; } };
+  const kartuPasang = () => terpasang() || pasangTutup() ? '' : `<div class="pasang-kartu" id="kartu-pasang"><div style="flex:1;min-width:0"><b>Pasang aplikasi</b><div class="sub sm">Buka dari layar utama: lebih cepat dan layar penuh.</div></div><button class="btn sm pri" data-a="pasang" type="button">Pasang</button><button class="btn sm gh" data-a="pasang-tutup" type="button" aria-label="Sembunyikan">${ic('x')}</button></div>`;
+  function segarkanPasang() { const t = terpasang(), b = $('#btn-pasang'); if (b) b.classList.toggle('hide', t); const k = $('#kartu-pasang'); if (k && t) k.remove(); }
+  A['pasang-tutup'] = () => { try { localStorage.setItem('imp_pasang_x', String(Date.now())); } catch (e) { } const k = $('#kartu-pasang'); if (k) k.remove(); };
+  A['salin-tautan'] = async el => { const u = location.origin + location.pathname; try { await navigator.clipboard.writeText(u); toast('Tautan disalin. Tempel di browser Chrome atau Safari.', 'ok'); } catch (e) { toast(u, 'wr'); } };
+  const IKON_BAGI = '<svg class="ic" style="display:inline;vertical-align:-4px" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>';
+  function panduanPasang() {
+    const p = platform(), b = peramban(); let judul = 'Pasang aplikasi', isi = '', catatan = '';
+    if (b === 'inapp') { judul = 'Buka di browser dulu'; isi = '<p>Anda membuka aplikasi dari dalam aplikasi lain (WhatsApp, Instagram, dll.), yang tidak bisa memasang aplikasi.</p><p>Salin tautan, lalu buka di <b>' + (p === 'ios' ? 'Safari' : 'Chrome') + '</b> dan ketuk <b>Pasang</b> lagi.</p><div class="row" style="justify-content:flex-end"><button class="btn pri" data-a="salin-tautan" type="button">Salin tautan</button></div>'; }
+    else if (p === 'ios') {
+      const safari = b === 'safari';
+      isi = `<ol class="langkah"><li>Ketuk tombol <b>Bagikan</b> ${IKON_BAGI} ${safari ? '(di bilah bawah iPhone, atau bilah atas iPad)' : '(atau menu <b>···</b>)'}.</li><li>Gulir, pilih <b>Tambah ke Layar Utama</b>.</li><li>Ketuk <b>Tambah</b>.</li></ol>${safari ? '' : '<p class="sub sm">Bila pilihan itu tidak ada, buka tautan ini di <b>Safari</b>.</p>'}`;
+      catatan = 'Setelah terpasang, <b>buka dari ikon di layar utama</b> dan masuk sekali lagi (iPhone menyimpan data aplikasi terpisah dari Safari). Tab Safari lama boleh ditutup.';
+    } else if (p === 'android') {
+      isi = b === 'samsung' ? '<ol class="langkah"><li>Ketuk menu <b>☰</b> di bawah.</li><li>Pilih <b>Tambahkan halaman ke</b>, lalu <b>Layar utama</b>.</li><li>Ketuk <b>Tambah</b>.</li></ol>' : b === 'firefox' ? '<ol class="langkah"><li>Ketuk menu <b>⋮</b>.</li><li>Pilih <b>Instal</b>.</li><li>Ketuk <b>Tambah ke layar utama</b>.</li></ol>' : '<ol class="langkah"><li>Ketuk menu <b>⋮</b> di kanan atas Chrome.</li><li>Pilih <b>Instal aplikasi</b> (atau <b>Tambahkan ke layar utama</b>).</li><li>Ketuk <b>Instal</b>.</li></ol>';
+      catatan = 'Bila pilihan tidak muncul, buka tautan ini di <b>Chrome</b> dan muat ulang halaman.';
+    } else {
+      isi = b === 'safari' ? '<ol class="langkah"><li>Di menu <b>File</b>, pilih <b>Tambahkan ke Dock</b>.</li></ol>' : (b === 'chrome' || b === 'edge') ? '<ol class="langkah"><li>Klik ikon <b>Pasang</b> di ujung kanan bilah alamat.</li><li>Atau menu <b>⋮</b> › <b>Simpan dan bagikan</b> › <b>Instal halaman sebagai aplikasi</b> (Edge: <b>Aplikasi</b> › <b>Instal situs ini sebagai aplikasi</b>).</li></ol>' : '<p>Browser ini belum mendukung pemasangan. Gunakan <b>Chrome</b> atau <b>Edge</b>.</p>';
+    }
+    modal(`<h3>${judul}</h3>${isi}${catatan ? '<p class="sub sm" style="margin-top:10px">' + catatan + '</p>' : ''}<div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-a="tutup" type="button">Mengerti</button></div>`, { luar: true });
+  }
+  A.pasang = async () => {
+    const e = window.__pasang;
+    if (e) { window.__pasang = null; try { e.prompt(); const r = await e.userChoice; if (r && r.outcome === 'accepted') { toast('Memasang aplikasi...', 'ok'); _baruTerpasang = true; const k = $('#kartu-pasang'); if (k) k.remove(); } } catch (x) { panduanPasang(); } segarkanPasang(); return; }
+    panduanPasang();
+  };
+  window.addEventListener('appinstalled', () => { window.__pasang = null; _baruTerpasang = true; segarkanPasang(); const k = $('#kartu-pasang'); if (k) k.remove(); toast('Aplikasi terpasang. Buka dari layar utama.', 'ok'); });
+  window.addEventListener('imp-pasang', segarkanPasang);
+  try { matchMedia('(display-mode: standalone)').addEventListener('change', segarkanPasang); } catch (e) { }
   A.antrean = async () => { const q = await Q.all(); modal(`<h3>Antrean pengiriman</h3><div class="sub sm" style="margin-bottom:8px">Data yang dicatat saat offline dikirim otomatis begitu koneksi kembali.</div>${q.length ? `<div class="list">${q.map(x => `<div class="li"><div class="sp"><b>${esc(x.label || x.action)}</b><div class="sub sm">${new Date(x.waktu).toLocaleString('id-ID')}${x.galat ? `<div style="color:var(--er)">Ditolak server: ${esc(x.galat)}</div>` : ''}</div></div>${x.galat ? `<button class="btn sm dg" data-a="q-hapus" data-id="${x.id}">Hapus</button>` : '<span class="chip in">Menunggu</span>'}</div>`).join('')}</div>` : '<div class="empty sub">Tidak ada antrean.</div>'}<div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-a="tutup">Tutup</button><button class="btn pri" data-a="q-kirim">Kirim sekarang</button></div>`); };
   A['q-hapus'] = async el => { await Q.del(+el.dataset.id); tutup(); await terapkanAntrean(); A.antrean(); };
   A['q-kirim'] = async () => { tutup(); if (!navigator.onLine) return toast('Masih offline.', 'wr'); await flushAntrean(); toast('Antrean diproses.', 'ok'); };
@@ -573,6 +692,7 @@
   window.addEventListener('offline', updSync);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') cekVersi(); if (document.visibilityState === 'visible' && S.user && navigator.onLine && !S.editing) { flushAntrean(); muatProyek(S.pid); segarkanDaftar(); } });
   setInterval(() => { if (document.visibilityState === 'visible') segarkanDaftar(); }, 30000);
+  window.addEventListener('pageshow', e => { if (e.persisted) { cekVersi(); segarkanDaftar(); segarkanPasang(); } }); // iOS memulihkan halaman dari memori
   function mata() { // tombol tampil/sembunyi pada semua kolom sandi (login, daftar, reset, akun, form pengguna)
     document.querySelectorAll('input[type=password]:not([data-mata])').forEach(i => {
       i.dataset.mata = '1'; i.setAttribute('autocapitalize', 'off'); i.setAttribute('autocorrect', 'off'); i.setAttribute('spellcheck', 'false');
@@ -584,7 +704,7 @@
     });
   }
   new MutationObserver(() => { if (document.querySelector('input[type=password]:not([data-mata])')) mata(); }).observe(document.body, { childList: true, subtree: true }); mata(); // microtask: tombol muncul bersamaan dengan kolomnya, tanpa kedip
-  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); window.__pasang = e; const b = $('#btn-pasang'); if (b) b.classList.remove('hide'); });
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); window.__pasang = e; segarkanPasang(); });
   async function cekVersi(paksa) { // bandingkan versi di GitHub Pages dengan versi yang sedang berjalan
     const t = Date.now(); if (!paksa && S.verCek && t - S.verCek < 5 * 60e3) return; S.verCek = t;
     try { const r = await fetch('version.json?t=' + t, { cache: 'no-store' }); if (!r.ok) return; const j = await r.json(); if (j.versi && j.versi !== VERSI_APP) bannerUpdate(); } catch (e) { }
